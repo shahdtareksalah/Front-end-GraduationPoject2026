@@ -12,12 +12,14 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
-import { apiPost, saveTokens, apiGet, loginMagic, registerMagic, resendVerification } from '../api/client';
+import { apiPost, saveTokens, apiGet, loginMagic, registerMagic, resendVerification, magicLogin } from '../api/client';
 import { AuthContext } from '../context/AuthContext';
+import { setCurrentUserId } from '../context/CallContext';
 import { AuthIllustration } from '../components/AuthIllustration';
 import { authTheme } from '../theme/authTheme';
 import { buildPushTokenBody, registerForPushNotifications } from '../services/notificationService';
@@ -172,7 +174,29 @@ export function CreateAccountScreen({ navigation, route }: any) {
       }
 
       if (response?.ok && data && typeof data === 'object') {
-        const respData = data as { email?: string };
+        const respData = data as { email?: string; magic_link_deep?: string; magic_link_http?: string };
+        const magicToken = isMagicMode && respData.magic_link_deep
+          ? respData.magic_link_deep.split('/').pop()
+          : null;
+
+        if (magicToken) {
+          // Magic mode: auto-login and go straight to Home
+          const { response: loginRes, data: loginData } = await magicLogin(magicToken);
+          if (loginRes?.ok && loginData?.access) {
+            await saveTokens({ access: loginData.access, refresh: loginData.refresh });
+            const userData = loginData as any;
+            if (userData?.user) {
+              await AsyncStorage.setItem('user_profile', JSON.stringify(userData.user));
+            }
+            if (userData?.user?.id) {
+              setCurrentUserId(userData.user.id);
+            }
+            auth?.setUser?.(userData.user);
+            navigation.replace('Home');
+            return; // skip verification screen
+          }
+        }
+
         setRegisteredEmail(respData.email || email);
         setVerificationSent(true);
         ttsSpoken.current = false;

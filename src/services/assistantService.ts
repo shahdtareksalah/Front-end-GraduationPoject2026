@@ -1,4 +1,4 @@
-const ASSISTANT_WS_URL = 'ws://192.168.100.9:8001/ws/assistant/';
+const ASSISTANT_WS_URL = 'wss://refq-rafeeq-ai.hf.space/ws/assistant/';
 
 export type AssistantStatus = 'transcribing' | 'thinking';
 
