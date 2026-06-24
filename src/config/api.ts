@@ -1,38 +1,59 @@
 import { Platform } from 'react-native';
 
+// Environment variable support
+const configuredApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
+
 // Centralized backend IP/Host address
-// Update this single value when your local IP or ngrok address changes.
-export const BACKEND_HOST: string = '192.168.1.119'; // ⚠️ اتأكدي إن الـ IP ده هو الحالي بتاع جهازك من ipconfig
+export const BACKEND_HOST: string =
+  configuredApiBaseUrl
+    ? new URL(configuredApiBaseUrl).hostname
+    : '192.168.1.8';
 
 // Ports for backend services
-export const DJANGO_PORT = '8000';
+export const DJANGO_PORT =
+  configuredApiBaseUrl
+    ? new URL(configuredApiBaseUrl).port || '8000'
+    : '8000';
+
 export const FASTAPI_PORT = '8001';
 
 // Check if BACKEND_HOST is a standard IP address or localhost
-const isIpAddress = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(BACKEND_HOST) || BACKEND_HOST === 'localhost';
+const isIpAddress =
+  /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(BACKEND_HOST) ||
+  BACKEND_HOST === 'localhost';
 
 // 1. Base URL for Django APIs (Axios/fetch client)
-export const API_BASE_URL = isIpAddress
-  ? `http://${BACKEND_HOST}:${DJANGO_PORT}`
-  : `https://${BACKEND_HOST}`;
+export const API_BASE_URL =
+  configuredApiBaseUrl ||
+  (isIpAddress
+    ? `http://${BACKEND_HOST}:${DJANGO_PORT}`
+    : `https://${BACKEND_HOST}`);
 
 // 2. Base URL for FastAPI / WebRTC streaming APIs
 export const FASTAPI_BASE_URL = isIpAddress
   ? `http://${BACKEND_HOST}:${FASTAPI_PORT}`
   : `https://${BACKEND_HOST}`;
 
-// 3. WS URL for Alert WebSocket connections (Fixed to DJANGO_PORT)
+// 3. WS URL for Alert WebSocket connections
 export const ALERTS_WS_URL = isIpAddress
   ? `ws://${BACKEND_HOST}:${DJANGO_PORT}/ws/alerts/`
   : `wss://${BACKEND_HOST}/ws/alerts/`;
 
-// 4. WS URL for Assistant WebSocket connections (Fixed to DJANGO_PORT)
+// 4. WS URL for Assistant WebSocket connections
 export const ASSISTANT_WS_URL = isIpAddress
   ? `ws://${BACKEND_HOST}:${DJANGO_PORT}/ws/assistant/`
   : `wss://${BACKEND_HOST}/ws/assistant/`;
 
-const ANDROID_FALLBACK_BASE_URLS = ['http://10.0.2.2:8000', 'http://127.0.0.1:8000'];
-const IOS_FALLBACK_BASE_URLS = ['http://127.0.0.1:8000'];
+const ANDROID_FALLBACK_BASE_URLS = [
+  'http://192.168.1.8:8000',
+  'http://10.0.2.2:8000',
+  'http://127.0.0.1:8000',
+];
+
+const IOS_FALLBACK_BASE_URLS = [
+  'http://192.168.1.8:8000',
+  'http://127.0.0.1:8000',
+];
 
 export const buildApiUrl = (path: string) => `${API_BASE_URL}${path}`;
 
@@ -44,12 +65,18 @@ export const API_ENDPOINTS = {
 
 const getFallbackBaseUrls = () => {
   const fallbackUrls =
-    Platform.OS === 'android' ? ANDROID_FALLBACK_BASE_URLS : IOS_FALLBACK_BASE_URLS;
+    Platform.OS === 'android'
+      ? ANDROID_FALLBACK_BASE_URLS
+      : IOS_FALLBACK_BASE_URLS;
 
   return [API_BASE_URL, ...fallbackUrls];
 };
 
-const fetchWithTimeout = async (url: string, options: RequestInit, timeoutMs = 12000) => {
+const fetchWithTimeout = async (
+  url: string,
+  options: RequestInit,
+  timeoutMs = 12000
+) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -62,6 +89,7 @@ const fetchWithTimeout = async (url: string, options: RequestInit, timeoutMs = 1
 
 const parseJsonSafely = async (response: Response) => {
   const text = await response.text();
+
   if (!text) return null;
 
   try {
@@ -71,7 +99,10 @@ const parseJsonSafely = async (response: Response) => {
   }
 };
 
-export const postWithFallback = async (path: string, payload: Record<string, unknown>) => {
+export const postWithFallback = async (
+  path: string,
+  payload: Record<string, unknown>
+) => {
   const baseUrls = getFallbackBaseUrls();
   let lastError: unknown = null;
 
@@ -95,7 +126,8 @@ export const postWithFallback = async (path: string, payload: Record<string, unk
   }
 
   throw new Error(
-    `Unable to reach backend (${API_BASE_URL}). If using USB, run: adb reverse tcp:8000 tcp:8000. Error: ${(lastError as Error)?.message || 'Network request failed'
+    `Unable to reach backend (${API_BASE_URL}). If using USB, run: adb reverse tcp:8000 tcp:8000. Error: ${
+      (lastError as Error)?.message || 'Network request failed'
     }`
   );
 };

@@ -1,17 +1,202 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Vibration,
+  Alert,
+  Platform,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Audio } from 'expo-av';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { colors } from '../theme/colors';
 import { useSafety } from '../context/SafetyContext';
+import { socketService, getLocationWebSocketUrl, type ConnectionStatus } from '../services/WebSocketService';
+import { locationService, type Coordinate } from '../services/location';
+import { requestLocationPermissions } from '../utils/permissions';
+import { OsmLeafletMap } from '../components/OsmLeafletMap';
+import { startFallDetection, stopFallDetection } from '../services/fallDetectionService';
 
 export function ChildLocationScreen({ navigation }: any) {
   const { sendEmergency, safeZone, updateChildLocation } = useSafety();
 
+  // State Management
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [currentLocation, setCurrentLocation] = useState<Coordinate | null>(null);
+  const [isInsideSafeZone, setIsInsideSafeZone] = useState<boolean>(true);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const [trackingActive, setTrackingActive] = useState<boolean>(false);
+  const [alertMessage, setAlertMessage] = useState<string>('');
+
+  // Refs for tracking state transitions
+  const prevInsideSafeZone = useRef<boolean | null>(null);
+
+  // Play audio warning beep sound
+  const playWarningSound = async () => {
+    try {
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: 'https://assets.mixkit.co/active_storage/sfx/2869/2869-600.wav' },
+        { shouldPlay: true }
+      );
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.isLoaded && status.didJustFinish) {
+          sound.unloadAsync().catch(() => {});
+        }
+      });
+    } catch (err) {
+      console.warn('[ChildLocationScreen] Failed to play alert sound:', err);
+    }
+  };
+
+  // Trigger device vibration alert
+  const triggerAlertVibration = () => {
+    if (Platform.OS !== 'web') {
+      Vibration.vibrate([0, 500, 200, 500]);
+    }
+  };
+
+  const handleRetryConnection = () => {
+    setConnectionError(null);
+    socketService.connect();
+  };
+
+  // Hook up WebSocket connection, subscriptions, and fall detection
+  useEffect(() => {
+    console.log('[ChildLocationScreen] Initializing WebSocket...');
+    setConnectionError(null);
+    socketService.connect();
+
+    // Subscribe to connection status changes
+    const unsubStatus = socketService.subscribeToStatus((status) => {
+      setConnectionStatus(status);
+      if (status === 'disconnected') {
+        setConnectionError(`Unable to reach server at ${getLocationWebSocketUrl()}. Make sure the backend is running.`);
+      } else {
+        setConnectionError(null);
+      }
+    });
+
+    // Subscribe to incoming messages
+    const unsubMessage = socketService.subscribeToMessages((msg) => {
+      console.log('[ChildLocationScreen] Message received:', msg);
+      setCurrentLocation({ latitude: msg.latitude, longitude: msg.longitude });
+      setIsInsideSafeZone(msg.inside_safezone);
+      setLastUpdate(new Date(msg.timestamp));
+      setAlertMessage(msg.message || 'Child left safe zone!');
+
+      // Check transition: inside -> outside safe zone
+      if (msg.inside_safezone === false && prevInsideSafeZone.current !== false) {
+        triggerAlertVibration();
+        void playWarningSound();
+      }
+      prevInsideSafeZone.current = msg.inside_safezone;
+    });
+
+    // Subscribe to local location updates (if this device is the sender)
+    const unsubLocation = locationService.subscribe((coords) => {
+      if (locationService.isTracking()) {
+        setCurrentLocation(coords);
+        setLastUpdate(new Date());
+      }
+    });
+
+    // Sync active tracking state from service
+    setTrackingActive(locationService.isTracking());
+
+    // Load cached coordinates if available
+    void (async () => {
+      const cached = await locationService.getCachedLocation();
+      if (cached && !currentLocation) {
+        setCurrentLocation(cached);
+      }
+    })();
+
+    // Start fall detection
+    console.log('[ChildLocationScreen] Starting fall detection...');
+    startFallDetection(() => {
+      console.log('[ChildLocationScreen] FALL DETECTED! Triggering emergency alert.');
+      triggerAlertVibration();
+      void playWarningSound();
+      void sendEmergency('manual');
+    });
+
+    // Cleanup on unmount
+    return () => {
+      console.log('[ChildLocationScreen] Cleaning up sockets...');
+      stopFallDetection();
+      unsubStatus();
+      unsubMessage();
+      unsubLocation();
+    };
+  }, []);
+
+  // Toggle sending GPS location of this device (Sender Mode)
+  const handleToggleTracking = async () => {
+    if (trackingActive) {
+      locationService.stopTracking();
+      setTrackingActive(false);
+      Alert.alert('Tracker Stopped', 'This device stopped sending GPS updates.');
+    } else {
+      const hasPerms = await requestLocationPermissions();
+      if (!hasPerms) {
+        Alert.alert(
+          'Location Permissions Required',
+          'This app requires both foreground and background location permissions to report location.'
+        );
+        return;
+      }
+      const success = await locationService.startTracking();
+      if (success) {
+        setTrackingActive(true);
+        Alert.alert('Tracker Activated', 'This device is now continuously sending GPS updates.');
+      } else {
+        Alert.alert('Error', 'Failed to start GPS tracking on this device.');
+      }
+    }
+  };
+
+  // Connection badge properties
+  const getConnectionBadge = () => {
+    switch (connectionStatus) {
+      case 'connected':
+        return { text: isInsideSafeZone ? 'Safe' : 'Outside Zone', bg: isInsideSafeZone ? colors.safeZone : colors.error };
+      case 'connecting':
+        return { text: 'Connecting...', bg: colors.warning };
+      case 'disconnected':
+      default:
+        return { text: 'Disconnected', bg: colors.error };
+    }
+  };
+
+  const badge = getConnectionBadge();
+  const safeZoneRadius = safeZone?.radiusMeters ?? 450;
+
+  // Leaflet map safe zones rendering format
+  const mapSafeZones = safeZone
+    ? [
+        {
+          id: 'primary-zone',
+          latitude: safeZone.latitude,
+          longitude: safeZone.longitude,
+          radius: safeZoneRadius,
+          name: safeZone.name || 'Designated Safe Zone',
+        },
+      ]
+    : [];
+
+  const defaultCenter = safeZone
+    ? { latitude: safeZone.latitude, longitude: safeZone.longitude }
+    : { latitude: 30.0444, longitude: 31.2357 }; // Cairo fallback
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
+      {/* Header Bar */}
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.headerButton}
@@ -25,55 +210,97 @@ export function ChildLocationScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
+      {/* Connection & Status Bar (Merged Styles) */}
       <View style={styles.statusBar}>
         <View style={styles.safeRow}>
-          <View style={styles.safeDot} />
-          <Text style={styles.safeText}>Safe</Text>
+          <View style={[styles.safeDot, { backgroundColor: badge.bg }]} />
+          <Text style={styles.safeText}>{badge.text}</Text>
         </View>
         <View style={styles.updatedRow}>
           <Ionicons name="location-outline" size={16} color={colors.white} />
-          <Text style={styles.updatedText}>Updated 2 min ago</Text>
+          <Text style={styles.updatedText}>
+            {lastUpdate ? `Updated ${lastUpdate.toLocaleTimeString()}` : 'No updates yet'}
+          </Text>
         </View>
       </View>
 
+      {/* Network Connection Error Banner */}
+      {connectionError && (
+        <View style={styles.networkErrorBanner}>
+          <View style={styles.networkErrorContent}>
+            <Ionicons name="cloud-offline-outline" size={22} color={colors.white} />
+            <Text style={styles.networkErrorText}>{connectionError}</Text>
+          </View>
+          <TouchableOpacity style={styles.retryBtn} onPress={handleRetryConnection}>
+            <Ionicons name="refresh-outline" size={18} color={colors.white} />
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Safe/Danger Zone Alert Banners */}
+      {currentLocation === null ? (
+        <View style={styles.pendingBanner}>
+          <Ionicons name="location-outline" size={24} color={colors.textLight} />
+          <Text style={styles.pendingBannerText}>Waiting for child's GPS location updates...</Text>
+        </View>
+      ) : !safeZone ? (
+        <View style={styles.pendingBanner}>
+          <Ionicons name="map-outline" size={24} color={colors.textLight} />
+          <Text style={styles.pendingBannerText}>No active safe zone configured for this child</Text>
+        </View>
+      ) : !isInsideSafeZone ? (
+        <View style={styles.dangerBanner}>
+          <Ionicons name="warning" size={24} color={colors.white} />
+          <View style={styles.bannerTextContainer}>
+            <Text style={styles.dangerTextBold}>🚨 CHILD OUTSIDE SAFE ZONE!</Text>
+            <Text style={styles.dangerTextSub}>{alertMessage || 'Left safe zone area immediately.'}</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Main Content Area */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Dynamic Leaflet Map Container */}
         <View style={styles.mapPlaceholder}>
-          <View style={styles.dottedCircle} />
-          <View style={styles.childCard}>
-            <Text style={styles.childCardLabel}>SAFE ZONE</Text>
-            <Text style={styles.childCardName}>Ahmed Ali</Text>
-            <Text style={styles.childCardAge}>Age: 8 years</Text>
-          </View>
-          <View style={[styles.poiCard, styles.poiLeft]}>
-            <Ionicons name="home-outline" size={20} color={colors.textPrimary} />
-            <Text style={styles.poiText}>Home</Text>
-          </View>
-          <View style={[styles.poiCard, styles.poiRight]}>
-            <Ionicons name="school-outline" size={20} color={colors.textPrimary} />
-            <Text style={styles.poiText}>School</Text>
-          </View>
-          <View style={styles.mapPin}>
-            <Ionicons name="location" size={32} color={colors.primary} />
-          </View>
+          <OsmLeafletMap
+            center={currentLocation || defaultCenter}
+            zoom={15}
+            marker={currentLocation}
+            safeZones={mapSafeZones}
+            focusCenter={currentLocation}
+          />
         </View>
 
+        {/* Location Details Card */}
         <Card style={styles.locationDetailCard}>
           <View style={styles.locationDetailRow}>
-            <Ionicons name="location" size={24} color={colors.primary} />
+            <Ionicons 
+              name="location" 
+              size={24} 
+              color={isInsideSafeZone ? colors.primary : colors.error} 
+            />
             <View style={styles.locationDetailText}>
-              <Text style={styles.locationName}>Al-Mansour School</Text>
+              <Text style={styles.locationName}>
+                {currentLocation
+                  ? `Lat: ${currentLocation.latitude.toFixed(5)}, Lng: ${currentLocation.longitude.toFixed(5)}`
+                  : 'Al-Mansour School'}
+              </Text>
               <Text style={styles.locationSub}>
-                Inside safe zone ({safeZone?.radiusMeters ?? 450}m radius)
+                {safeZone
+                  ? `${isInsideSafeZone ? 'Inside' : 'Outside'} safe zone (${safeZoneRadius}m radius)`
+                  : `Inside safe zone (${safeZoneRadius}m radius)`}
               </Text>
             </View>
             <Ionicons name="shield-outline" size={24} color={colors.textLight} />
           </View>
         </Card>
 
+        {/* Unified Actions List */}
         <View style={styles.actions}>
           <Button
             title="Update My Location"
@@ -82,13 +309,14 @@ export function ChildLocationScreen({ navigation }: any) {
             style={styles.actionBtn}
           />
           <Button
-            title="Call Child"
-            onPress={() => {}}
-            icon={<Ionicons name="call-outline" size={22} color={colors.white} />}
+            title={trackingActive ? 'Stop GPS Sender' : 'Activate GPS Sender'}
+            onPress={handleToggleTracking}
+            variant={trackingActive ? 'danger' : 'primary'}
+            icon={<Ionicons name={trackingActive ? "close-outline" : "radio-outline"} size={22} color={colors.white} />}
             style={styles.actionBtn}
           />
           <Button
-            title="Send Alert"
+            title="Send Alert / SOS"
             variant="danger"
             onPress={() => void sendEmergency('manual')}
             icon={<Ionicons name="notifications-outline" size={22} color={colors.white} />}
@@ -142,7 +370,6 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: colors.safeZone,
   },
   safeText: { fontSize: 14, color: colors.white, fontWeight: '600' },
   updatedRow: {
@@ -155,60 +382,74 @@ const styles = StyleSheet.create({
   scrollContent: { paddingBottom: 24 },
   mapPlaceholder: {
     height: 280,
-    backgroundColor: colors.cardLight,
     marginHorizontal: 20,
     marginTop: 16,
     borderRadius: 16,
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  dottedCircle: {
-    position: 'absolute',
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: colors.textPrimary,
-  },
-  childCard: {
-    position: 'absolute',
-    backgroundColor: colors.primaryDark,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    alignSelf: 'center',
-  },
-  childCardLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.textLight,
-    letterSpacing: 0.5,
-  },
-  childCardName: { fontSize: 14, fontWeight: '700', color: colors.white },
-  childCardAge: { fontSize: 12, color: colors.textLight },
-  poiCard: {
-    position: 'absolute',
+  networkErrorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.white,
+    justifyContent: 'space-between',
+    backgroundColor: colors.error,
+    marginHorizontal: 20,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    gap: 8,
+  },
+  networkErrorContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 8,
+  },
+  networkErrorText: {
+    fontSize: 13,
+    color: colors.white,
+    fontWeight: '500',
+    flex: 1,
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
   },
-  poiLeft: { left: 24, top: 80 },
-  poiRight: { right: 24, top: 80 },
-  poiText: { fontSize: 14, fontWeight: '600', color: colors.textPrimary },
-  mapPin: {
-    position: 'absolute',
-    bottom: 40,
+  retryBtnText: {
+    fontSize: 13,
+    color: colors.white,
+    fontWeight: '700',
   },
+  dangerBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.error,
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 12,
+    gap: 12,
+  },
+  bannerTextContainer: { flex: 1 },
+  dangerTextBold: { fontSize: 15, fontWeight: '800', color: colors.white },
+  dangerTextSub: { fontSize: 12, color: colors.white, opacity: 0.9, marginTop: 1 },
+  pendingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.cardDark,
+    borderColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 12,
+    gap: 10,
+  },
+  pendingBannerText: { fontSize: 14, fontWeight: '600', color: colors.textLight, flex: 1 },
   locationDetailCard: {
     marginTop: 16,
   },

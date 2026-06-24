@@ -78,13 +78,15 @@ export function RealTimeAlertsProvider({ children }: { children: ReactNode }) {
     webSocketService.connect();
 
     // Subscribe to status changes
-    const unsubscribeStatus = webSocketService.subscribeToStatus((wsStatus) => {
+    const unsubscribeStatus = webSocketService.subscribeToStatus((wsStatus: ConnectionStatus) => {
       setStatus(wsStatus);
     });
 
     // Subscribe to incoming alerts
     const unsubscribeMessages = webSocketService.subscribeToMessages((payload) => {
-      handleIncomingAlert(payload);
+      if (payload && typeof payload === 'object' && 'type' in payload && 'message' in payload) {
+        handleIncomingAlert(payload as AlertPayload);
+      }
     });
 
     return () => {

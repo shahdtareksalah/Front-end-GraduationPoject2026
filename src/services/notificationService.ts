@@ -260,6 +260,7 @@ Notifications.setNotificationHandler({
         shouldSetBadge: false,
         shouldShowBanner: true,
         shouldShowList: true,
+        shouldShowAlert: true,
         priority: Notifications.AndroidNotificationPriority.MAX,
       };
     }
@@ -270,6 +271,7 @@ Notifications.setNotificationHandler({
         shouldShowList: true,
         shouldPlaySound: true,
         shouldSetBadge: true,
+        shouldShowAlert: true,
       };
     }
 
@@ -280,6 +282,7 @@ Notifications.setNotificationHandler({
         shouldShowList: false,
         shouldPlaySound: false,
         shouldSetBadge: false,
+        shouldShowAlert: false,
       };
     }
 
@@ -288,11 +291,12 @@ Notifications.setNotificationHandler({
       shouldShowList: false,
       shouldPlaySound: false,
       shouldSetBadge: false,
+      shouldShowAlert: false,
     };
   },
 });
 
-TaskManager.defineTask<Notifications.NotificationTaskPayload>(
+TaskManager.defineTask(
   INCOMING_CALL_BACKGROUND_TASK,
   async ({ data, error }) => {
     if (error) return;

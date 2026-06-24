@@ -19,72 +19,130 @@ import { colors } from '../theme/colors';
 
 function getApiErrorMessage(data: unknown, fallback: string) {
   if (data && typeof data === 'object') {
-    const payload = data as { message?: unknown; detail?: unknown; dependent_email?: unknown; email?: unknown };
-    if (typeof payload.message === 'string' && payload.message.trim()) return payload.message;
-    if (typeof payload.detail === 'string' && payload.detail.trim()) return payload.detail;
-    if (Array.isArray(payload.dependent_email) && payload.dependent_email.length > 0) {
-      const firstError = payload.dependent_email[0];
-      if (typeof firstError === 'string' && firstError.trim()) return firstError;
+    const payload = data as {
+      message?: unknown;
+      detail?: unknown;
+      dependent_email?: unknown;
+      email?: unknown;
+    };
+
+    if (typeof payload.message === 'string' && payload.message.trim()) {
+      return payload.message;
     }
-    if (Array.isArray(payload.email) && payload.email.length > 0) {
+
+    if (typeof payload.detail === 'string' && payload.detail.trim()) {
+      return payload.detail;
+    }
+
+    if (
+      Array.isArray(payload.dependent_email) &&
+      payload.dependent_email.length > 0
+    ) {
+      const firstError = payload.dependent_email[0];
+      if (typeof firstError === 'string' && firstError.trim()) {
+        return firstError;
+      }
+    }
+
+    if (
+      Array.isArray(payload.email) &&
+      payload.email.length > 0
+    ) {
       const firstError = payload.email[0];
-      if (typeof firstError === 'string' && firstError.trim()) return firstError;
+      if (typeof firstError === 'string' && firstError.trim()) {
+        return firstError;
+      }
     }
   }
-  if (typeof data === 'string' && data.trim()) return data;
+
+  if (typeof data === 'string' && data.trim()) {
+    return data;
+  }
+
   return fallback;
 }
 
-export function LinkUserScreen({ navigation }: any) {
-  const [userEmail, setUserEmail] = useState('');
+export function LinkScreen({ navigation, route }: any) {
+  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const mode = route?.params?.mode ?? 'child';
+  const isChildMode = mode === 'child';
+
   const navigateToDashboard = () => {
-    // 💡 بنخليه يروح لـ ParentDashboard الاسم الأساسي بتاعك والـ Dashboard كـ Backup
     navigation.reset({
       index: 0,
       routes: [{ name: 'ParentDashboard' }],
     });
   };
 
-  const handleLinkUser = async () => {
-    const trimmedEmail = userEmail.trim();
+  const handleLink = async () => {
+    const trimmedEmail = email.trim();
+
     if (!trimmedEmail) {
-      Alert.alert('Missing Email', "Please enter the user's email.");
+      Alert.alert(
+        'Missing Email',
+        isChildMode
+          ? "Please enter your child's email."
+          : "Please enter the user's email."
+      );
       return;
     }
 
     setLoading(true);
+
     try {
-      // 💡 عدلنا الـ endpoint للصح بتاع الـ users متوافقاً مع الـ Context الجديد
-      const { response, data } = await apiPost('/users/link/', {
-        email: trimmedEmail,
-      });
+      const endpoint = isChildMode
+        ? '/locations/link-child/'
+        : '/users/link/';
+
+      const payload = isChildMode
+        ? { dependent_email: trimmedEmail }
+        : { email: trimmedEmail };
+
+      const { response, data } = await apiPost(
+        endpoint,
+        payload
+      );
 
       if (response.ok) {
-        Alert.alert('Success', 'User linked successfully.');
+        Alert.alert(
+          'Success',
+          isChildMode
+            ? 'Child linked successfully.'
+            : 'User linked successfully.'
+        );
+
         navigateToDashboard();
         return;
       }
 
-      console.log('[LinkUser] Request failed', {
+      console.log('[Link] Request failed', {
         status: response.status,
-        url: '/users/link/',
-        requestBody: { email: trimmedEmail },
+        url: endpoint,
+        requestBody: payload,
         responseData: data,
       });
+
       const errorMessage = getApiErrorMessage(
         data,
-        'Unable to link user. Please verify the email and try again.'
+        isChildMode
+          ? 'Unable to link child. Please verify the email and try again.'
+          : 'Unable to link user. Please verify the email and try again.'
       );
+
       Alert.alert('Link Failed', errorMessage);
     } catch (error: any) {
-      console.log('[LinkUser] Network/Unexpected error', {
+      console.log('[Link] Network/Unexpected error', {
         message: error?.message,
         name: error?.name,
         stack: error?.stack,
       });
-      Alert.alert('Network Error', error?.message || 'Unable to connect to the server.');
+
+      Alert.alert(
+        'Network Error',
+        error?.message || 'Unable to connect to the server.'
+      );
     } finally {
       setLoading(false);
     }
@@ -94,7 +152,11 @@ export function LinkUserScreen({ navigation }: any) {
     <SafeAreaView style={styles.safe}>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={
+            Platform.OS === 'ios'
+              ? 'padding'
+              : 'height'
+          }
           style={styles.container}
         >
           <ScrollView
@@ -104,25 +166,53 @@ export function LinkUserScreen({ navigation }: any) {
           >
             <View style={styles.header}>
               <View style={styles.logo}>
-                <Ionicons name="people-outline" size={32} color={colors.white} />
+                <Ionicons
+                  name="people-outline"
+                  size={32}
+                  color={colors.white}
+                />
               </View>
-              <Text style={styles.title}>Link User</Text>
+
+              <Text style={styles.title}>
+                {isChildMode
+                  ? 'Link Your Child'
+                  : 'Link User'}
+              </Text>
+
               <Text style={styles.subtitle}>
-                Add a user's registered email to connect location tracking.
+                {isChildMode
+                  ? "Add your child's registered email to connect location tracking."
+                  : "Add a user's registered email to connect location tracking."}
               </Text>
             </View>
 
             <View style={styles.card}>
               <Input
-                label="User's Email"
-                value={userEmail}
-                onChangeText={setUserEmail}
+                label={
+                  isChildMode
+                    ? "Child's Email"
+                    : "User's Email"
+                }
+                value={email}
+                onChangeText={setEmail}
                 placeholder="example@mail.com"
                 keyboardType="email-address"
-                icon={<Ionicons name="mail-outline" size={20} color={colors.textPrimary} />}
+                icon={
+                  <Ionicons
+                    name="mail-outline"
+                    size={20}
+                    color={colors.textPrimary}
+                  />
+                }
               />
 
-              <Button title="Link" onPress={handleLinkUser} loading={loading} style={styles.linkButton} />
+              <Button
+                title="Link"
+                onPress={handleLink}
+                loading={loading}
+                style={styles.linkButton}
+              />
+
               <Button
                 title="Skip for now"
                 onPress={navigateToDashboard}
@@ -137,9 +227,16 @@ export function LinkUserScreen({ navigation }: any) {
   );
 }
 
+export const LinkUserScreen = LinkScreen;
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  container: { flex: 1 },
+  safe: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  container: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
@@ -177,7 +274,10 @@ const styles = StyleSheet.create({
     padding: 18,
     elevation: 4,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: {
+      width: 0,
+      height: 4,
+    },
     shadowOpacity: 0.08,
     shadowRadius: 12,
   },

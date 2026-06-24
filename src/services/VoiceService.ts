@@ -94,11 +94,11 @@ class VoiceService {
 
   private cleanupListeners() {
     try {
-      Voice.onSpeechStart = undefined;
-      Voice.onSpeechRecognized = undefined;
-      Voice.onSpeechResults = undefined;
-      Voice.onSpeechError = undefined;
-      Voice.onSpeechEnd = undefined;
+      Voice.onSpeechStart = () => undefined;
+      Voice.onSpeechRecognized = () => undefined;
+      Voice.onSpeechResults = () => undefined;
+      Voice.onSpeechError = () => undefined;
+      Voice.onSpeechEnd = () => undefined;
     } catch (error) {
       console.error('[VoiceService] Error cleaning up event hooks:', error);
     }
