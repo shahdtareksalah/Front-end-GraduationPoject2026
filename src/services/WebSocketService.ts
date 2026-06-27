@@ -195,9 +195,9 @@ class SocketService {
     longitude: number
   ) {
     try {
-      await apiPost('/ai/api/child/location/', {
-        latitude,
-        longitude,
+      await apiPost('/locations/location/update/', {
+        lng: longitude,
+        lat: latitude,
       });
     } catch (err) {
       console.error(err);

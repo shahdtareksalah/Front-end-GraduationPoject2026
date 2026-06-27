@@ -1,7 +1,7 @@
 import { mediaDevices, RTCPeerConnection, RTCSessionDescription, MediaStream } from 'react-native-webrtc';
 
 // const FASTAPI_URL = 'http://192.168.1.107:8001';
- const FASTAPI_URL = 'http://192.168.1.119:8001';
+ const FASTAPI_URL = 'http://192.168.1.66:8001';
 
 const ICE_SERVERS = {
   iceServers: [

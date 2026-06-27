@@ -7,7 +7,7 @@ const configuredApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
 export const BACKEND_HOST: string =
   configuredApiBaseUrl
     ? new URL(configuredApiBaseUrl).hostname
-    : '192.168.1.8';
+    : '192.168.1.66';
 
 // Ports for backend services
 export const DJANGO_PORT =

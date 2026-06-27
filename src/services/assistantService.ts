@@ -1,4 +1,4 @@
-const ASSISTANT_WS_URL = 'ws://192.168.1.94:8001/ws/assistant/';
+const ASSISTANT_WS_URL = 'ws://192.168.1.66:8001/ws/assistant/';
 
 export type AssistantStatus = 'transcribing' | 'thinking';
 

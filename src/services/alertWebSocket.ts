@@ -49,7 +49,7 @@ export class AlertWebSocketClient {
 
   constructor(url?: string) {
     // this.url = url ?? 'ws://192.168.1.107:8001/ws/alerts/';
-    this.url = url ?? 'ws://192.168.1.94:8001/ws/alerts/';
+    this.url = url ?? 'ws://192.168.1.66:8001/ws/alerts/';
   }
 
   connect() {

@@ -21,6 +21,7 @@ import { locationService, type Coordinate } from '../services/location';
 import { requestLocationPermissions } from '../utils/permissions';
 import { OsmLeafletMap } from '../components/OsmLeafletMap';
 import { startFallDetection, stopFallDetection } from '../services/fallDetectionService';
+import { apiPost } from '../api/client';
 
 export function ChildLocationScreen({ navigation }: any) {
   const { sendEmergency, safeZone, updateChildLocation } = useSafety();
@@ -85,6 +86,12 @@ export function ChildLocationScreen({ navigation }: any) {
     // Subscribe to incoming messages
     const unsubMessage = socketService.subscribeToMessages((msg) => {
       console.log('[ChildLocationScreen] Message received:', msg);
+
+      // Only process LocationMessage (has lat/lng)
+      if (typeof msg.latitude !== 'number' || typeof msg.longitude !== 'number') {
+        return;
+      }
+
       setCurrentLocation({ latitude: msg.latitude, longitude: msg.longitude });
       setIsInsideSafeZone(msg.inside_safezone);
       setLastUpdate(new Date(msg.timestamp));
@@ -94,6 +101,12 @@ export function ChildLocationScreen({ navigation }: any) {
       if (msg.inside_safezone === false && prevInsideSafeZone.current !== false) {
         triggerAlertVibration();
         void playWarningSound();
+        // Notify parent via backend
+        apiPost('/emergency/safe-zone-exit/', {
+          latitude: msg.latitude,
+          longitude: msg.longitude,
+          message: msg.message || 'Child left safe zone!',
+        }).catch(() => {});
       }
       prevInsideSafeZone.current = msg.inside_safezone;
     });

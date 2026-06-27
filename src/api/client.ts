@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // 💡 هنا تقدري تغيري الـ IP المباشر بتاع جهازك اللي شغال عليه سيرفر Django بكل سهولة
 // export const API_BASE_URL = 'http://192.168.1.107:8000';
-export const API_BASE_URL = 'http://192.168.1.94:8000';
+export const API_BASE_URL = 'http://192.168.1.9:8000';
 
 export const API_PATHS = {
   read: '/ai/read/',
@@ -130,10 +130,11 @@ export async function apiRequest(path: string, options: RequestOptions = {}) {
 
   const execute = async (token: string | null) => {
     const headers: Record<string, string> = { 'ngrok-skip-browser-warning': 'true' };
-    if (!isFormData) {
-      headers['Content-Type'] = 'application/json';
+    if (isFormData) {
+      // Let fetch set the Content-Type with boundary for FormData
+      delete headers['Content-Type'];
     } else {
-      headers['Content-Type'] = 'multipart/form-data';
+      headers['Content-Type'] = 'application/json';
     }
     
     if (customHeaders) {
